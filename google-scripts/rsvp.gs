@@ -2,11 +2,11 @@
  * Google Apps Script — paste into Extensions → Apps Script on your RSVP sheet.
  *
  * Setup (one-time):
- * 1. Row 1: column headers (see shared column order below). Row 2: leave blank.
+ * 1. Row 1: column headers A–W (see COLUMN_KEYS order below; W = Transaction ID). Row 2: leave blank.
  * 2. Paste this file into the Apps Script editor.
- * 3. Project Settings → Script properties → add GOOGLE_SHEETS_SECRET (same value as Convex).
+ * 3. Project Settings → Script properties → add GOOGLE_SHEETS_SECRET.
  * 4. Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).
- * 5. Copy the web app URL → Convex GOOGLE_SHEETS_WEBHOOK_URL.
+ * 5. Copy the web app URL → GOOGLE_SHEETS_WEBHOOK_URL in miandju-sync config.
  *
  * Phone numbers (column F) are formatted as plain text on each append so leading
  * zeros are preserved (e.g. 0811231234). Manual pre-formatting in the sheet is optional.
@@ -38,18 +38,70 @@ var COLUMN_KEYS = [
   "guest_1_main_course",
   "guest_2_main_course",
   "dietary_restrictions",
+  "transaction_id",
 ];
 
 var PHONE_COLUMN = COLUMN_KEYS.indexOf("phone") + 1;
 
-function jsonResponse(payload, statusCode) {
+function jsonResponse(payload) {
   var output = ContentService.createTextOutput(JSON.stringify(payload));
   output.setMimeType(ContentService.MimeType.JSON);
-  if (statusCode) {
-    // Apps Script web apps cannot set HTTP status codes; encode in body for Convex.
-    return output;
-  }
   return output;
+}
+
+function validateSecret(secret) {
+  var expectedSecret = PropertiesService.getScriptProperties().getProperty(
+    "GOOGLE_SHEETS_SECRET",
+  );
+  if (!expectedSecret || secret !== expectedSecret) {
+    return false;
+  }
+  return true;
+}
+
+function getDataSheet() {
+  return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+}
+
+function rowToObject(rowValues) {
+  var obj = {};
+  for (var i = 0; i < COLUMN_KEYS.length; i++) {
+    var value = rowValues[i];
+    obj[COLUMN_KEYS[i]] = value === undefined || value === null ? "" : String(value);
+  }
+  return obj;
+}
+
+function doGet(e) {
+  try {
+    var secret = e && e.parameter ? e.parameter.secret : "";
+    if (!validateSecret(secret)) {
+      return jsonResponse({ ok: false, error: "Unauthorized" });
+    }
+
+    var sheet = getDataSheet();
+    if (!sheet) {
+      return jsonResponse({ ok: false, error: "Sheet not found" });
+    }
+
+    var lastRow = sheet.getLastRow();
+    if (lastRow < DATA_START_ROW) {
+      return jsonResponse({ ok: true, rows: [] });
+    }
+
+    var numRows = lastRow - DATA_START_ROW + 1;
+    var values = sheet.getRange(DATA_START_ROW, 1, numRows, COLUMN_KEYS.length).getValues();
+    var rows = values.map(function (rowValues) {
+      return rowToObject(rowValues);
+    });
+
+    return jsonResponse({ ok: true, rows: rows });
+  } catch (err) {
+    return jsonResponse({
+      ok: false,
+      error: err && err.message ? err.message : "Server error",
+    });
+  }
 }
 
 function doPost(e) {
@@ -59,11 +111,7 @@ function doPost(e) {
     }
 
     var body = JSON.parse(e.postData.contents);
-    var expectedSecret = PropertiesService.getScriptProperties().getProperty(
-      "GOOGLE_SHEETS_SECRET",
-    );
-
-    if (!expectedSecret || body.secret !== expectedSecret) {
+    if (!validateSecret(body.secret)) {
       return jsonResponse({ ok: false, error: "Unauthorized" });
     }
 
@@ -75,7 +123,7 @@ function doPost(e) {
       return String(value);
     });
 
-    var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+    var sheet = getDataSheet();
     if (!sheet) {
       return jsonResponse({ ok: false, error: "Sheet not found" });
     }
