@@ -91,22 +91,24 @@ sheet2db japan complete: inserted=0 skipped_existing=4 skipped_no_transaction_id
 
 ## Sync directions
 
+Both directions run for every selected site — all of them unless you narrow the run with `--site`.
+
 ### `db2sheet`
 
-1. Queries `bali_rsvp` where `is_synced = 0`
-2. Appends each row to the Google Sheet via the webhook
+1. Queries the site's table (`bali_rsvp` or `japan_rsvp`) where `is_synced = 0`
+2. Appends each row to that site's sheet tab via the webhook
 3. Sets `is_synced = 1` on success
 
-Use this on a schedule (e.g. cron or Kubernetes CronJob) to keep the sheet up to date with new API submissions.
+Per-row failures are logged, counted as `failed`, and force a non-zero exit. Use this on a schedule (e.g. cron or Kubernetes CronJob) to keep the sheet up to date with new API submissions.
 
 ### `sheet2db`
 
-1. Fetches all data rows from the sheet via the webhook
+1. Fetches all data rows from the site's sheet tab via the webhook
 2. Skips rows without a `transaction_id`
-3. Skips rows whose `transaction_id` already exists in the database
+3. Skips rows whose `transaction_id` already exists in that site's table
 4. Inserts remaining rows with `is_synced = 1`
 
-Use this for one-time migration or backfill from an existing sheet.
+Per-row failures are logged, counted as `failed`, and force a non-zero exit. Use this for one-time migration or backfill from an existing sheet — it is safe to re-run, which is what `transaction_id` buys.
 
 ## Google Sheets setup
 
