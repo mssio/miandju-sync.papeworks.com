@@ -87,8 +87,11 @@ func run() int {
 				failed = true
 				continue
 			}
-			fmt.Fprintf(os.Stdout, "sheet2db %s complete: inserted=%d skipped_existing=%d skipped_no_transaction_id=%d\n",
-				site.Key, result.Inserted, result.SkippedExisting, result.SkippedNoTxID)
+			fmt.Fprintf(os.Stdout, "sheet2db %s complete: inserted=%d skipped_existing=%d skipped_no_transaction_id=%d failed=%d\n",
+				site.Key, result.Inserted, result.SkippedExisting, result.SkippedNoTxID, result.Failed)
+			if result.Failed > 0 {
+				failed = true
+			}
 		}
 	}
 

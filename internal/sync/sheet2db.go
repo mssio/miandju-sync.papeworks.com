@@ -15,6 +15,7 @@ type Sheet2DBResult struct {
 	Inserted        int
 	SkippedExisting int
 	SkippedNoTxID   int
+	Failed          int
 }
 
 // Sheet2DB imports the site's sheet rows into its table, skipping rows that have
@@ -62,6 +63,7 @@ func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client, site Site)
 		dataJSON, err := json.Marshal(rsvpData)
 		if err != nil {
 			log.Printf("%s: skip %s: marshal rsvp_data failed: %v", site.Key, txID, err)
+			result.Failed++
 			continue
 		}
 
@@ -77,6 +79,7 @@ func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client, site Site)
 
 		if _, err := db.ExecContext(ctx, insertQuery, txID, dataJSON, createdAt, now); err != nil {
 			log.Printf("%s: skip %s: insert failed: %v", site.Key, txID, err)
+			result.Failed++
 			continue
 		}
 
