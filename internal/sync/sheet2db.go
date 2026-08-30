@@ -17,11 +17,24 @@ type Sheet2DBResult struct {
 	SkippedNoTxID   int
 }
 
-func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client) (Sheet2DBResult, error) {
-	rows, err := client.FetchRows(Bali.Key)
+// Sheet2DB imports the site's sheet rows into its table, skipping rows that have
+// no transaction_id and rows already present. transaction_id is the idempotency
+// key, which is why every sheet tab carries one.
+func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client, site Site) (Sheet2DBResult, error) {
+	rows, err := client.FetchRows(site.Key)
 	if err != nil {
-		return Sheet2DBResult{}, fmt.Errorf("fetch sheet rows: %w", err)
+		return Sheet2DBResult{}, fmt.Errorf("fetch %s sheet rows: %w", site.Key, err)
 	}
+
+	// site.Table is interpolated rather than bound because table names cannot be
+	// query parameters. Safe only because it comes from a compiled-in Site.
+	existsQuery := fmt.Sprintf(`SELECT 1 FROM %s WHERE transaction_id = ? LIMIT 1`, site.Table)
+	insertQuery := fmt.Sprintf(
+		`INSERT INTO %s (transaction_id, rsvp_data, is_synced, created_at, updated_at) VALUES (?, ?, 1, ?, ?)`,
+		site.Table,
+	)
+
+	dataKeys := site.RsvpDataKeys()
 
 	var result Sheet2DBResult
 	for _, row := range rows {
@@ -32,26 +45,23 @@ func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client) (Sheet2DBR
 		}
 
 		var exists int
-		err := db.QueryRowContext(ctx,
-			`SELECT 1 FROM bali_rsvp WHERE transaction_id = ? LIMIT 1`,
-			txID,
-		).Scan(&exists)
+		err := db.QueryRowContext(ctx, existsQuery, txID).Scan(&exists)
 		if err == nil {
 			result.SkippedExisting++
 			continue
 		}
 		if err != sql.ErrNoRows {
-			return result, fmt.Errorf("check transaction_id %s: %w", txID, err)
+			return result, fmt.Errorf("check %s transaction_id %s: %w", site.Table, txID, err)
 		}
 
-		rsvpData := make(map[string]string, len(RsvpDataKeys))
-		for _, key := range RsvpDataKeys {
+		rsvpData := make(map[string]string, len(dataKeys))
+		for _, key := range dataKeys {
 			rsvpData[key] = row[key]
 		}
 
 		dataJSON, err := json.Marshal(rsvpData)
 		if err != nil {
-			log.Printf("skip %s: marshal rsvp_data failed: %v", txID, err)
+			log.Printf("%s: skip %s: marshal rsvp_data failed: %v", site.Key, txID, err)
 			continue
 		}
 
@@ -65,11 +75,8 @@ func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client) (Sheet2DBR
 			}
 		}
 
-		if _, err := db.ExecContext(ctx,
-			`INSERT INTO bali_rsvp (transaction_id, rsvp_data, is_synced, created_at, updated_at) VALUES (?, ?, 1, ?, ?)`,
-			txID, dataJSON, createdAt, now,
-		); err != nil {
-			log.Printf("skip %s: insert failed: %v", txID, err)
+		if _, err := db.ExecContext(ctx, insertQuery, txID, dataJSON, createdAt, now); err != nil {
+			log.Printf("%s: skip %s: insert failed: %v", site.Key, txID, err)
 			continue
 		}
 
