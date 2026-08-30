@@ -693,6 +693,7 @@ type Sheet2DBResult struct {
 	Inserted        int
 	SkippedExisting int
 	SkippedNoTxID   int
+	Failed          int
 }
 
 // Sheet2DB imports the site's sheet rows into its table, skipping rows that have
@@ -740,6 +741,7 @@ func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client, site Site)
 		dataJSON, err := json.Marshal(rsvpData)
 		if err != nil {
 			log.Printf("%s: skip %s: marshal rsvp_data failed: %v", site.Key, txID, err)
+			result.Failed++
 			continue
 		}
 
@@ -755,6 +757,7 @@ func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client, site Site)
 
 		if _, err := db.ExecContext(ctx, insertQuery, txID, dataJSON, createdAt, now); err != nil {
 			log.Printf("%s: skip %s: insert failed: %v", site.Key, txID, err)
+			result.Failed++
 			continue
 		}
 
@@ -867,8 +870,11 @@ func run() int {
 				failed = true
 				continue
 			}
-			fmt.Fprintf(os.Stdout, "sheet2db %s complete: inserted=%d skipped_existing=%d skipped_no_transaction_id=%d\n",
-				site.Key, result.Inserted, result.SkippedExisting, result.SkippedNoTxID)
+			fmt.Fprintf(os.Stdout, "sheet2db %s complete: inserted=%d skipped_existing=%d skipped_no_transaction_id=%d failed=%d\n",
+				site.Key, result.Inserted, result.SkippedExisting, result.SkippedNoTxID, result.Failed)
+			if result.Failed > 0 {
+				failed = true
+			}
 		}
 	}
 
@@ -1400,7 +1406,7 @@ Output is one line per site on stdout; per-row problems go to stderr via `log`:
 ```
 db2sheet bali complete: synced=3 failed=0
 db2sheet japan complete: synced=1 failed=0
-sheet2db japan complete: inserted=5 skipped_existing=2 skipped_no_transaction_id=1
+sheet2db japan complete: inserted=5 skipped_existing=2 skipped_no_transaction_id=1 failed=0
 ```
 
 ## Config keys
@@ -1590,8 +1596,8 @@ db2sheet japan complete: synced=1 failed=0
 ```
 
 ```
-sheet2db bali complete: inserted=5 skipped_existing=2 skipped_no_transaction_id=1
-sheet2db japan complete: inserted=0 skipped_existing=4 skipped_no_transaction_id=0
+sheet2db bali complete: inserted=5 skipped_existing=2 skipped_no_transaction_id=1 failed=0
+sheet2db japan complete: inserted=0 skipped_existing=4 skipped_no_transaction_id=0 failed=0
 ```
 ````
 
