@@ -25,17 +25,21 @@ func NewClient(webhookURL, secret string) *Client {
 }
 
 type webhookResponse struct {
-	OK    bool   `json:"ok"`
-	Error string `json:"error"`
+	OK    bool                `json:"ok"`
+	Error string              `json:"error"`
 	Rows  []map[string]string `json:"rows"`
 }
 
-func (c *Client) AppendRow(fields map[string]string) error {
-	payload := make(map[string]string, len(fields)+1)
-	payload["secret"] = c.secret
+// AppendRow appends one row to the named sheet tab. sheet must be a key the Apps
+// Script SHEETS map defines; the script rejects anything else.
+func (c *Client) AppendRow(sheet string, fields map[string]string) error {
+	payload := make(map[string]string, len(fields)+2)
 	for k, v := range fields {
 		payload[k] = v
 	}
+	// Set these after the field loop so a column key can never shadow them.
+	payload["secret"] = c.secret
+	payload["sheet"] = sheet
 
 	body, err := json.Marshal(payload)
 	if err != nil {
@@ -72,13 +76,15 @@ func (c *Client) AppendRow(fields map[string]string) error {
 	return nil
 }
 
-func (c *Client) FetchRows() ([]map[string]string, error) {
+// FetchRows returns every data row from the named sheet tab.
+func (c *Client) FetchRows(sheet string) ([]map[string]string, error) {
 	u, err := url.Parse(c.webhookURL)
 	if err != nil {
 		return nil, fmt.Errorf("parse webhook url: %w", err)
 	}
 	q := u.Query()
 	q.Set("secret", c.secret)
+	q.Set("sheet", sheet)
 	u.RawQuery = q.Encode()
 
 	resp, err := c.httpClient.Get(u.String())

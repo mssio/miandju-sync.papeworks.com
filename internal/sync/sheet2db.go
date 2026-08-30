@@ -12,13 +12,13 @@ import (
 )
 
 type Sheet2DBResult struct {
-	Inserted            int
-	SkippedExisting     int
-	SkippedNoTxID       int
+	Inserted        int
+	SkippedExisting int
+	SkippedNoTxID   int
 }
 
 func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client) (Sheet2DBResult, error) {
-	rows, err := client.FetchRows()
+	rows, err := client.FetchRows(Bali.Key)
 	if err != nil {
 		return Sheet2DBResult{}, fmt.Errorf("fetch sheet rows: %w", err)
 	}

@@ -42,7 +42,7 @@ func DB2Sheet(ctx context.Context, db *sql.DB, client *sheets.Client) (DB2SheetR
 
 		fields["transaction_id"] = txID
 
-		if err := client.AppendRow(fields); err != nil {
+		if err := client.AppendRow(Bali.Key, fields); err != nil {
 			log.Printf("skip %s: append to sheet failed: %v", txID, err)
 			result.Failed++
 			continue
