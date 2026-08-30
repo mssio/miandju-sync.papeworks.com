@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Site names appear only in `internal/sync/site.go` and the `SHEETS` map in `google-scripts/rsvp.gs`.** No other file may contain the string `bali` or `japan` outside of test data and documentation. Verify with the grep in Task 3, Step 8.
+- **Site names appear only in `internal/sync/site.go` and the `SHEETS` map in `google-scripts/rsvp.gs`.** No other file may contain the string `bali` or `japan` outside of test data and documentation. Verify with the grep in Task 3, Step 8. This is why `main.go` builds its `--site` help text from `sync.SiteKeysHelp()` rather than spelling the site names out: the constraint is meant to hold literally, including in user-facing strings.
 - **`transaction_id` is always the last element of `ColumnKeys`.** `RsvpDataKeys()` is defined as `ColumnKeys[:len-1]`, so this is load-bearing, not cosmetic.
 - **Japan's `rsvp_data` keys are exactly:** `submitted_at`, `guest_count`, `guest_1_name`, `guest_2_name`, `phone`, `attending`. The attendance key is `attending` — **not** `attendance_confirmation`, `attendance`, or `attend`.
 - **Bali's 23 column keys are unchanged.** Copy them verbatim from the existing `internal/sync/columns.go`. Do not reorder, rename, or add.
@@ -70,6 +70,7 @@ Adds `site.go` alongside the existing `columns.go`. Nothing consumes it yet, so 
   - `func (s Site) RsvpDataKeys() []string`
   - `var Bali Site`, `var Japan Site`, `var Sites []Site`
   - `func Lookup(name string) ([]Site, error)`
+  - `func SiteKeysHelp() string`
 
 - [ ] **Step 1: Write the failing test**
 
@@ -213,6 +214,14 @@ func TestLookupRejectsUnknownSite(t *testing.T) {
 		t.Fatal("Lookup(\"\"): expected an error, got nil")
 	}
 }
+
+// SiteKeysHelp feeds main.go's --site flag help, which is why no file outside
+// this one needs to spell the site names out.
+func TestSiteKeysHelp(t *testing.T) {
+	if got := SiteKeysHelp(); got != "bali, japan or all" {
+		t.Errorf("SiteKeysHelp() = %q, want \"bali, japan or all\"", got)
+	}
+}
 ```
 
 - [ ] **Step 2: Run the test to verify it fails**
@@ -228,7 +237,10 @@ Create `internal/sync/site.go`:
 ```go
 package sync
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Site describes one wedding site: the MySQL table holding its RSVPs, the Google
 // Sheet tab mirroring that table, and the column order shared by both.
@@ -320,7 +332,18 @@ func Lookup(name string) ([]Site, error) {
 			return []Site{site}, nil
 		}
 	}
-	return nil, fmt.Errorf("unknown site %q (want bali, japan or all)", name)
+	return nil, fmt.Errorf("unknown site %q (want %s)", name, SiteKeysHelp())
+}
+
+// SiteKeysHelp renders the values --site accepts, for flag help and error text.
+// Deriving it from Sites keeps site names out of every file but this one, and
+// stops the CLI's help drifting if a site is ever added.
+func SiteKeysHelp() string {
+	keys := make([]string, 0, len(Sites))
+	for _, site := range Sites {
+		keys = append(keys, site.Key)
+	}
+	return strings.Join(keys, ", ") + " or all"
 }
 ```
 
@@ -564,7 +587,7 @@ Both sync functions take a `Site`, `columns.go` disappears, and `main.go` loops 
 - Delete: `internal/sync/columns.go`
 
 **Interfaces:**
-- Consumes: `sync.Site`, `sync.Lookup`, `Site.Key`, `Site.Table`, `Site.RsvpDataKeys()` from Task 1. `client.AppendRow(sheet string, fields map[string]string) error` and `client.FetchRows(sheet string) ([]map[string]string, error)` from Task 2.
+- Consumes: `sync.Site`, `sync.Lookup`, `sync.SiteKeysHelp`, `Site.Key`, `Site.Table`, `Site.RsvpDataKeys()` from Task 1. `client.AppendRow(sheet string, fields map[string]string) error` and `client.FetchRows(sheet string) ([]map[string]string, error)` from Task 2.
 - Produces:
   - `func DB2Sheet(ctx context.Context, db *sql.DB, client *sheets.Client, site Site) (DB2SheetResult, error)`
   - `func Sheet2DB(ctx context.Context, db *sql.DB, client *sheets.Client, site Site) (Sheet2DBResult, error)`
@@ -786,7 +809,7 @@ func main() {
 func run() int {
 	configPath := flag.String("config", "", "path to .env config file (required)")
 	direction := flag.String("direction", "", "sync direction: db2sheet or sheet2db (required)")
-	siteName := flag.String("site", "all", "site to sync: bali, japan or all")
+	siteName := flag.String("site", "all", "site to sync: "+sync.SiteKeysHelp())
 	flag.Parse()
 
 	if *configPath == "" {
@@ -1638,8 +1661,9 @@ claims a single site:
 grep -rn 'Sheet1' README.md CLAUDE.md AGENTS.md google-scripts/rsvp.gs
 ```
 
-Expected: only the deployment step in `AGENTS.md` and `README.md` that says to rename
-`Sheet1` → `Bali`. No other mention.
+Expected: the deployment step in `AGENTS.md` that says to rename `Sheet1` → `Bali`,
+and nothing else. `README.md` should have zero mentions — edit item 5 replaced the
+subsection that held its only one. No mention at all in `CLAUDE.md` or `rsvp.gs`.
 
 - [ ] **Step 5: Final full check**
 
