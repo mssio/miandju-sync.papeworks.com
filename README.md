@@ -1,14 +1,22 @@
 # miandju-sync
 
-CLI tool that syncs Bali RSVP data between MySQL and a Google Sheet.
+CLI tool that syncs wedding RSVP data between MySQL and Google Sheets for two sites,
+Bali and Japan.
 
-API: [miandju-api.papeworks.com](https://github.com/papeworks/miandju-api.papeworks.com) writes RSVPs to the `bali_rsvp` table with `is_synced = 0`. This tool pushes those rows to the sheet (`db2sheet`) or imports existing sheet rows into the database (`sheet2db`).
+API: [miandju-api.papeworks.com](https://github.com/papeworks/miandju-api.papeworks.com)
+writes RSVPs to the `bali_rsvp` and `japan_rsvp` tables with `is_synced = 0`. This tool
+pushes those rows to the matching sheet tab (`db2sheet`) or imports existing sheet rows
+into the database (`sheet2db`). One run covers both sites unless you narrow it with
+`--site`.
+
+- **[CLAUDE.md](./CLAUDE.md)** — architecture and invariants
+- **[AGENTS.md](./AGENTS.md)** — sheet layouts, webhook contract, CLI reference
 
 ## Requirements
 
 - Go 1.26+
-- MySQL with the `bali_rsvp` table (see [miandju-api AGENTS.md](https://github.com/papeworks/miandju-api.papeworks.com/blob/main/AGENTS.md))
-- A Google Sheet with the Apps Script web app deployed (see [Google Sheets setup](#google-sheets-setup))
+- MySQL with the `bali_rsvp` and `japan_rsvp` tables (see [miandju-api AGENTS.md](https://github.com/papeworks/miandju-api.papeworks.com/blob/main/AGENTS.md))
+- One Google Sheet with two tabs, `Bali` and `Japan`, and the Apps Script web app deployed (see [Google Sheets setup](#google-sheets-setup))
 
 ## Configuration
 
@@ -46,6 +54,20 @@ Import sheet rows into the database (skips rows that already exist):
 go run . --config /path/to/config.env --direction sheet2db
 ```
 
+Sync a single site (useful for a Japan-only backfill):
+
+```bash
+go run . --config /path/to/config.env --direction sheet2db --site japan
+```
+
+| Flag | Required | Values | Default |
+|------|----------|--------|---------|
+| `--config` | yes | path to a `.env` file | — |
+| `--direction` | yes | `db2sheet`, `sheet2db` | — |
+| `--site` | no | `bali`, `japan`, `all` | `all` |
+
+Exit codes: `0` success, `1` a site failed to sync, `2` bad usage.
+
 Build:
 
 ```bash
@@ -55,16 +77,16 @@ go build -o miandju-sync .
 
 ### Output
 
-`db2sheet` prints how many rows were synced or failed:
+One line per site:
 
 ```
-db2sheet complete: synced=3 failed=0
+db2sheet bali complete: synced=3 failed=0
+db2sheet japan complete: synced=1 failed=0
 ```
 
-`sheet2db` prints insert and skip counts:
-
 ```
-sheet2db complete: inserted=5 skipped_existing=2 skipped_no_transaction_id=1
+sheet2db bali complete: inserted=5 skipped_existing=2 skipped_no_transaction_id=1 failed=0
+sheet2db japan complete: inserted=0 skipped_existing=4 skipped_no_transaction_id=0 failed=0
 ```
 
 ## Sync directions
@@ -90,27 +112,15 @@ Use this for one-time migration or backfill from an existing sheet.
 
 ### Sheet layout
 
-| Row | Content |
+One spreadsheet, two tabs named `Bali` and `Japan`. Both use row 1 for headers, leave
+row 2 blank, and hold data from row 3 down.
+
+| Tab | Columns |
 |-----|---------|
-| 1 | Column headers A–W (see [column order](#column-order)) |
-| 2 | Blank |
-| 3+ | RSVP data |
+| `Bali` | A–W, `transaction_id` in W |
+| `Japan` | A–G: Submitted At, Guest Count, Guest 1 Name, Guest 2 Name, Phone, Attending, Transaction ID |
 
-The sheet tab must be named `Sheet1` (or update `SHEET_NAME` in the script).
-
-### Column order
-
-Columns A–W, in order:
-
-```
-submitted_at, rsvp_token, guest_count, guest_1_name, guest_2_name,
-phone, hotel, other_hotel, unable_to_attend, welcome_dinner,
-shuttle_welcome_dinner, panggih_manten, shuttle_panggih_manten,
-vow_exchange, shuttle_vow_exchange, dinner_reception,
-shuttle_dinner_reception, bringing_kids, kids_ages,
-guest_1_main_course, guest_2_main_course, dietary_restrictions,
-transaction_id
-```
+Full column-to-key tables for both tabs are in [AGENTS.md](./AGENTS.md#sheet-layout).
 
 ### Apps Script deployment
 
@@ -126,10 +136,14 @@ The script exposes:
 
 | Method | Purpose |
 |--------|---------|
-| `GET ?secret=...` | Returns all data rows as JSON (`sheet2db`) |
-| `POST` with JSON body | Appends one row (`db2sheet`) |
+| `GET ?secret=...&sheet=bali\|japan` | Returns that tab's data rows as JSON (`sheet2db`) |
+| `POST` with JSON body incl. `sheet` | Appends one row to that tab (`db2sheet`) |
 
-Phone numbers (column F) are written as plain text so leading zeros are preserved.
+`sheet` is required — a missing or unrecognised value returns
+`{"ok":false,"error":"Unknown sheet"}` rather than defaulting to a tab.
+
+Phone numbers are written as plain text so leading zeros are preserved. The phone
+column differs per tab (F on Bali, E on Japan) and is derived from the column list.
 
 ## Docker
 
@@ -152,14 +166,16 @@ docker run --rm \
 
 ```
 ├── README.md
+├── CLAUDE.md            # architecture and invariants
+├── AGENTS.md            # sheet layouts, webhook contract, CLI reference
 ├── main.go
 ├── Dockerfile
 ├── bin/build.sh
 ├── google-scripts/
-│   └── rsvp.gs          # Google Apps Script web app
+│   └── rsvp.gs          # Google Apps Script web app, both tabs
 └── internal/
     ├── config/          # .env loader
     ├── db/              # MySQL connection
     ├── sheets/          # Webhook HTTP client
-    └── sync/            # db2sheet and sheet2db logic
+    └── sync/            # site definitions, db2sheet and sheet2db logic
 ```
