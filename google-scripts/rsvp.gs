@@ -1,47 +1,74 @@
 /**
- * Google Apps Script — paste into Extensions → Apps Script on your RSVP sheet.
+ * Google Apps Script — paste into Extensions → Apps Script on the RSVP spreadsheet.
+ *
+ * One deployment serves both wedding sites. The spreadsheet holds two tabs, "Bali"
+ * and "Japan", and every request names which one it wants with a "sheet" parameter
+ * whose value is a key of SHEETS below. There is deliberately no default: an
+ * out-of-date client fails loudly instead of writing one site's rows into the
+ * other site's tab.
  *
  * Setup (one-time):
- * 1. Row 1: column headers A–W (see COLUMN_KEYS order below; W = Transaction ID). Row 2: leave blank.
- * 2. Paste this file into the Apps Script editor.
- * 3. Project Settings → Script properties → add GOOGLE_SHEETS_SECRET.
- * 4. Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).
- * 5. Copy the web app URL → GOOGLE_SHEETS_WEBHOOK_URL in miandju-sync config.
+ * 1. Tab "Bali":  row 1 = headers A–W (W = Transaction ID), row 2 blank, data from row 3.
+ * 2. Tab "Japan": row 1 = headers A–G (G = Transaction ID), row 2 blank, data from row 3.
+ * 3. Paste this file into the Apps Script editor.
+ * 4. Project Settings → Script properties → add GOOGLE_SHEETS_SECRET.
+ * 5. Deploy → New deployment → Web app (Execute as: Me, Who has access: Anyone).
+ * 6. Copy the web app URL → GOOGLE_SHEETS_WEBHOOK_URL in miandju-sync config.
  *
- * Phone numbers (column F) are formatted as plain text on each append so leading
- * zeros are preserved (e.g. 0811231234). Manual pre-formatting in the sheet is optional.
+ * Redeploying after an edit: Deploy → Manage deployments → edit the existing
+ * deployment → New version. That keeps the URL stable.
+ *
+ * Phone numbers are written as plain text on each append so leading zeros survive
+ * (e.g. 0811231234). The phone column differs per sheet — F on Bali, E on Japan —
+ * so it is derived from columnKeys rather than hardcoded.
+ *
+ * columnKeys must stay in step with internal/sync/site.go in miandju-sync.
  */
 
 var DATA_START_ROW = 3;
-var SHEET_NAME = "Sheet1";
 
-var COLUMN_KEYS = [
-  "submitted_at",
-  "rsvp_token",
-  "guest_count",
-  "guest_1_name",
-  "guest_2_name",
-  "phone",
-  "hotel",
-  "other_hotel",
-  "unable_to_attend",
-  "welcome_dinner",
-  "shuttle_welcome_dinner",
-  "panggih_manten",
-  "shuttle_panggih_manten",
-  "vow_exchange",
-  "shuttle_vow_exchange",
-  "dinner_reception",
-  "shuttle_dinner_reception",
-  "bringing_kids",
-  "kids_ages",
-  "guest_1_main_course",
-  "guest_2_main_course",
-  "dietary_restrictions",
-  "transaction_id",
-];
-
-var PHONE_COLUMN = COLUMN_KEYS.indexOf("phone") + 1;
+var SHEETS = {
+  bali: {
+    name: "Bali",
+    columnKeys: [
+      "submitted_at",
+      "rsvp_token",
+      "guest_count",
+      "guest_1_name",
+      "guest_2_name",
+      "phone",
+      "hotel",
+      "other_hotel",
+      "unable_to_attend",
+      "welcome_dinner",
+      "shuttle_welcome_dinner",
+      "panggih_manten",
+      "shuttle_panggih_manten",
+      "vow_exchange",
+      "shuttle_vow_exchange",
+      "dinner_reception",
+      "shuttle_dinner_reception",
+      "bringing_kids",
+      "kids_ages",
+      "guest_1_main_course",
+      "guest_2_main_course",
+      "dietary_restrictions",
+      "transaction_id",
+    ],
+  },
+  japan: {
+    name: "Japan",
+    columnKeys: [
+      "submitted_at",
+      "guest_count",
+      "guest_1_name",
+      "guest_2_name",
+      "phone",
+      "attending",
+      "transaction_id",
+    ],
+  },
+};
 
 function jsonResponse(payload) {
   var output = ContentService.createTextOutput(JSON.stringify(payload));
@@ -59,29 +86,53 @@ function validateSecret(secret) {
   return true;
 }
 
-function getDataSheet() {
-  return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(SHEET_NAME);
+/**
+ * Resolves the "sheet" request parameter to its config, or null when the key is
+ * missing or unrecognised. No default on purpose — see the file header.
+ */
+function getSheetConfig(key) {
+  if (!key) {
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(SHEETS, key)) {
+    return null;
+  }
+  return SHEETS[key];
 }
 
-function rowToObject(rowValues) {
+function getDataSheet(config) {
+  return SpreadsheetApp.getActiveSpreadsheet().getSheetByName(config.name);
+}
+
+/** 1-based index of the phone column for this sheet, or 0 if it has none. */
+function phoneColumn(config) {
+  return config.columnKeys.indexOf("phone") + 1;
+}
+
+function rowToObject(config, rowValues) {
   var obj = {};
-  for (var i = 0; i < COLUMN_KEYS.length; i++) {
+  for (var i = 0; i < config.columnKeys.length; i++) {
     var value = rowValues[i];
-    obj[COLUMN_KEYS[i]] = value === undefined || value === null ? "" : String(value);
+    obj[config.columnKeys[i]] = value === undefined || value === null ? "" : String(value);
   }
   return obj;
 }
 
 function doGet(e) {
   try {
-    var secret = e && e.parameter ? e.parameter.secret : "";
-    if (!validateSecret(secret)) {
+    var params = e && e.parameter ? e.parameter : {};
+    if (!validateSecret(params.secret)) {
       return jsonResponse({ ok: false, error: "Unauthorized" });
     }
 
-    var sheet = getDataSheet();
+    var config = getSheetConfig(params.sheet);
+    if (!config) {
+      return jsonResponse({ ok: false, error: "Unknown sheet" });
+    }
+
+    var sheet = getDataSheet(config);
     if (!sheet) {
-      return jsonResponse({ ok: false, error: "Sheet not found" });
+      return jsonResponse({ ok: false, error: "Sheet not found: " + config.name });
     }
 
     var lastRow = sheet.getLastRow();
@@ -90,9 +141,11 @@ function doGet(e) {
     }
 
     var numRows = lastRow - DATA_START_ROW + 1;
-    var values = sheet.getRange(DATA_START_ROW, 1, numRows, COLUMN_KEYS.length).getValues();
+    var values = sheet
+      .getRange(DATA_START_ROW, 1, numRows, config.columnKeys.length)
+      .getValues();
     var rows = values.map(function (rowValues) {
-      return rowToObject(rowValues);
+      return rowToObject(config, rowValues);
     });
 
     return jsonResponse({ ok: true, rows: rows });
@@ -115,7 +168,12 @@ function doPost(e) {
       return jsonResponse({ ok: false, error: "Unauthorized" });
     }
 
-    var row = COLUMN_KEYS.map(function (key) {
+    var config = getSheetConfig(body.sheet);
+    if (!config) {
+      return jsonResponse({ ok: false, error: "Unknown sheet" });
+    }
+
+    var row = config.columnKeys.map(function (key) {
       var value = body[key];
       if (value === undefined || value === null) {
         return "";
@@ -123,15 +181,19 @@ function doPost(e) {
       return String(value);
     });
 
-    var sheet = getDataSheet();
+    var sheet = getDataSheet(config);
     if (!sheet) {
-      return jsonResponse({ ok: false, error: "Sheet not found" });
+      return jsonResponse({ ok: false, error: "Sheet not found: " + config.name });
     }
 
     var lastRow = sheet.getLastRow();
     var targetRow = Math.max(lastRow + 1, DATA_START_ROW);
-    sheet.getRange(targetRow, PHONE_COLUMN).setNumberFormat("@");
-    sheet.getRange(targetRow, 1, 1, COLUMN_KEYS.length).setValues([row]);
+
+    var phoneCol = phoneColumn(config);
+    if (phoneCol > 0) {
+      sheet.getRange(targetRow, phoneCol).setNumberFormat("@");
+    }
+    sheet.getRange(targetRow, 1, 1, config.columnKeys.length).setValues([row]);
 
     return jsonResponse({ ok: true });
   } catch (err) {
