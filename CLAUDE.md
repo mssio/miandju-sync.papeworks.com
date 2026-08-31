@@ -69,10 +69,16 @@ func (s Site) RsvpDataKeys() []string // ColumnKeys minus transaction_id
 
 ## Invariants — do not break these
 
-- **`transaction_id` is the idempotency key in both directions.** `db2sheet` marks
-  `is_synced = 1` by it; `sheet2db` dedupes on it and skips rows without one. Every
-  sheet tab must carry a Transaction ID column or `sheet2db` will duplicate rows on
-  every run.
+- **Idempotency differs by direction.** `sheet2db` dedupes on `transaction_id` and
+  skips rows without one — every sheet tab must carry a Transaction ID column or it
+  will duplicate rows on every run. `db2sheet`'s idempotency comes from `is_synced`,
+  not `transaction_id`: if `AppendRow` succeeds but the following
+  `UPDATE ... SET is_synced = 1` fails, the row is counted `failed` and stays at
+  `is_synced = 0`, so the next scheduled run appends it to the sheet again — nothing
+  on the sheet side dedupes `db2sheet`'s writes, so the duplicate row has to be
+  removed from the sheet by hand. The log line
+  `"appended to sheet but failed to mark synced"` is the only breadcrumb. See
+  [AGENTS.md's `db2sheet` section](./AGENTS.md#db2sheet) for detail.
 - **`transaction_id` is always the last element of `ColumnKeys`.** `RsvpDataKeys()`
   is `ColumnKeys[:len-1]`, so a site whose last column is something else silently
   drops a real field. `internal/sync/site_test.go` pins this.
@@ -88,8 +94,19 @@ func (s Site) RsvpDataKeys() []string // ColumnKeys minus transaction_id
 - **Phone values keep their leading zeros** (`0811231234`). The cell is set to text
   format before each append. The phone column differs per site — F on Bali, E on
   Japan — so it is derived from `columnKeys`, never hardcoded.
-- **Go binary, Apps Script deployment and the physical sheet tabs change together.**
-  The old binary sends no `sheet` parameter and the new script rejects that.
+- **Go binary, Apps Script deployment and the physical sheet tabs change together —
+  and the order they change in matters, not just that they change together.** The
+  old binary/old script pair is mutually safe (no `sheet` parameter sent, one
+  hardcoded tab read). Once any one of the three moves alone, that safety is gone in
+  a specific way depending on which: the old script post-rename can't find any tab at
+  all and returns `Sheet not found` for every request; the old script pre-rename,
+  fed a new-binary payload for a second site, doesn't reject it — it silently maps
+  that payload onto its one hardcoded 23-column Bali layout and writes it into
+  `Sheet1`, dropping any field the layout has no key for, and the new binary then
+  marks that row synced so it never gets a second chance. Never ship the new binary
+  before the script is redeployed. See
+  [AGENTS.md's Deployment section](./AGENTS.md#deployment) for the order that avoids
+  both failure modes and the maintenance-window it implies.
 - `is_synced` is this job's field. miandju-api always writes `0`; only this tool
   writes `1`.
 - One site's failure must not stop or hide the other's. Errors are logged per site,
@@ -110,6 +127,10 @@ Only relevant if this ever grows past two:
 
 Nothing in `main.go`, `internal/sheets/`, `db2sheet.go` or `sheet2db.go` changes.
 
+This carries the same ordering hazard as the original Bali/Japan migration — see
+[AGENTS.md's Deployment section](./AGENTS.md#deployment) for the order, the required
+`<key>_rsvp` table check, and the cron pause/resume around the redeploy.
+
 ## Testing
 
 `internal/sync/site_test.go` and `internal/sheets/client_test.go` cover the pure and
@@ -119,7 +140,15 @@ actually reach the wire.
 `DB2Sheet` and `Sheet2DB` have no unit tests. They are thin orchestration over a live
 MySQL connection and a live HTTP client; a database harness was judged out of scope.
 They are verified by running against a real database. `rsvp.gs` has no test framework
-and is verified by deploying and exercising both directions against both tabs.
+and is verified by deploying and exercising both directions against both tabs. That
+manual pass should include a glance at the `Japan` tab's column A after a `db2sheet`
+run: confirm `submitted_at` values are stored as text, not coerced into Sheets dates.
+`setValues` applies Sheets' user-entered-value parsing, and RFC3339Nano strings
+normally stay text — Bali's production history is evidence they do — but if a
+brand-new tab ever coerced column A to a Date, `getValues` would hand the script a
+Date object, `String()` on it would produce something like `"Sun Aug 30 2026 ..."`,
+and `sheet2db` would both fall back to `created_at = now()` and write the mangled
+string into `rsvp_data`. One glance settles it permanently.
 
 ## Commands
 
@@ -127,5 +156,9 @@ and is verified by deploying and exercising both directions against both tabs.
 go run . --config /path/to/config.env --direction db2sheet   # run, both sites
 go build -o miandju-sync .                                   # build
 go test ./...                                                # test
-gofmt -l . && go vet ./...                                   # lint
+gofmt -l main.go internal/sync internal/sheets internal/db && go vet ./...  # lint
 ```
+
+`gofmt -l .` also reports `internal/config/config.go`; that file is knowingly left
+unformatted and out of scope, so the command above excludes it rather than produce a
+permanent false alarm.

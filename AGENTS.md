@@ -141,6 +141,14 @@ the write so leading zeros survive.
 
 Per-row failures are logged and counted, not fatal. Runs on a schedule.
 
+**Idempotency here is `is_synced`, not `transaction_id`.** If step 2 succeeds but
+step 3's `UPDATE` fails, the row is counted `failed` and stays at `is_synced = 0` —
+the next scheduled run appends it to the sheet again, and nothing on the sheet side
+dedupes `db2sheet`'s writes, so a duplicate row has to be removed by hand. Watch
+stderr for `"appended to sheet but failed to mark synced"`. See
+[CLAUDE.md's invariants](./CLAUDE.md#invariants--do-not-break-these) for how this
+differs from `sheet2db`.
+
 ### `sheet2db`
 
 1. Fetches every data row from the site's sheet tab
@@ -154,12 +162,30 @@ Backfill and one-time migration. Safe to re-run — that is what `transaction_id
 
 ## Deployment
 
-Order matters, and steps 3–4 are a breaking pair:
+Migrating from the single-site (`Sheet1`) deployment to the two-tab one. Order
+matters — see [CLAUDE.md's invariant](./CLAUDE.md#invariants--do-not-break-these) for
+why the old binary and old script are never safe to run once any one of the three
+(binary, script, tabs) has moved on its own.
 
-1. Rename the tab `Sheet1` → `Bali` (first time only).
-2. Create the `Japan` tab: headers A–G in row 1, row 2 blank.
-3. Apps Script → Deploy → Manage deployments → edit the existing deployment → New
+**Prerequisite:** confirm the `japan_rsvp` table already exists in the production
+database. `--site` defaults to `all`, so the new binary's first run queries it
+immediately; if it's missing, every scheduled run fails with
+`query unsynced japan_rsvp rows: ...` and exits 1.
+
+1. Pause the scheduled sync job (cron / CronJob). Renaming the tab in step 2 makes
+   the *still-deployed* old script — which hardcodes `SHEET_NAME = "Sheet1"` — return
+   `Sheet not found` for every request, including Bali's, until step 4 finishes. No
+   data is lost (`is_synced` stays `0`), but an unpaused job will fail and page
+   someone for no reason.
+2. Rename the tab `Sheet1` → `Bali` (first time only).
+3. Create the `Japan` tab: headers A–G in row 1, row 2 blank.
+4. Apps Script → Deploy → Manage deployments → edit the existing deployment → New
    version. This keeps the URL stable.
-4. Ship the new binary.
+5. Resume the scheduled sync job.
+6. Ship the new binary.
+7. Verify: run `db2sheet` once against the real spreadsheet and confirm both sites'
+   rows land. While there, glance at the `Japan` tab's column A and confirm
+   `submitted_at` values are stored as text, not coerced into Sheets dates — see
+   [CLAUDE.md's Testing section](./CLAUDE.md#testing) for why that matters.
 
 Docker build and run are in [README.md](./README.md).

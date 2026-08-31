@@ -136,8 +136,13 @@ binary write Japan rows into the Bali tab.
 
 ## Invariants
 
-- `transaction_id` is the idempotency key in both directions. `db2sheet` marks
-  `is_synced = 1` by it; `sheet2db` dedupes on it and skips rows without one.
+- Idempotency differs by direction. `sheet2db` dedupes on `transaction_id` and skips
+  rows without one. `db2sheet`'s idempotency comes from `is_synced`, not
+  `transaction_id`: if the sheet append succeeds but the following
+  `UPDATE ... SET is_synced = 1` fails, the row stays at `is_synced = 0` and the next
+  scheduled run appends it again — nothing on the sheet side dedupes `db2sheet`'s
+  writes. (Caught during implementation review; corrected here and in `CLAUDE.md` /
+  `AGENTS.md`, which carry the full detail.)
 - `RsvpDataKeys()` must exactly match the `rsvp_data` key set that `miandju-api`
   produces in `internal/site/<key>/rsvp.go`. A mismatch does not error — it silently
   syncs blank cells.
@@ -162,11 +167,15 @@ MySQL connection and a live HTTP client, and a MySQL harness is out of scope for
 change. They are verified by running against a real database.
 
 `rsvp.gs` has no test framework. It is verified by deploying and exercising both
-directions against both tabs.
+directions against both tabs, including a glance at the `Japan` tab's column A to
+confirm `submitted_at` is stored as text rather than coerced into a Sheets date (see
+`CLAUDE.md`'s Testing section for why that check matters).
 
 ## Deployment
 
-Order matters:
+Order matters. The full checklist, including a prerequisite `japan_rsvp` table check
+and pausing the scheduled sync job around the rename, lives in
+[`AGENTS.md`'s Deployment section](../../../AGENTS.md#deployment); the sequence:
 
 1. Rename the existing tab `Sheet1` → `Bali`.
 2. Create the `Japan` tab: headers A–G in row 1, row 2 blank.
@@ -174,8 +183,14 @@ Order matters:
    version. This keeps the URL stable.
 4. Ship the new binary.
 
-Steps 3 and 4 are a breaking pair: the old binary sends no `sheet` parameter and the new
-script rejects that, while the new binary sends one the old script ignores.
+**Do not ship the binary before the script is redeployed.** The old script
+(`SHEET_NAME = "Sheet1"`, no `sheet` parameter handling at all) is not a safe fallback
+either side of step 1. Post-rename, it can't find `Sheet1` and returns
+`Sheet not found` for every request. Pre-rename, fed a payload from the *new* binary
+for Japan, it doesn't reject the request — it has no concept of `sheet` to reject on —
+it maps that payload onto its one hardcoded 23-column Bali layout and writes it into
+`Sheet1`, silently dropping `attending` (which isn't in that layout at all), and the
+new binary then marks the `japan_rsvp` row synced so it never gets a second chance.
 
 ## Documentation
 

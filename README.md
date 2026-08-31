@@ -91,7 +91,7 @@ sheet2db japan complete: inserted=0 skipped_existing=4 skipped_no_transaction_id
 
 ## Sync directions
 
-Both directions run for every selected site — all of them unless you narrow the run with `--site`.
+Each direction runs for every selected site — all of them unless you narrow the run with `--site` — but a single invocation only ever runs the one direction you pass with `--direction`.
 
 ### `db2sheet`
 
