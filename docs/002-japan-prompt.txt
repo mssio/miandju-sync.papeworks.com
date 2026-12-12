@@ -1,0 +1,16 @@
+I want to add additional sync for this project.
+The current sync in @rsvp.gs should change the sheet name to Bali.
+
+The new sync will have sheet name = Japan.
+It will read from table japan_rsvp with this mapping:
+
+A = Submitted At
+B = Guest Count
+C = Guest 1 Name
+D = Guest 2 Name
+E = Phone
+F = Attendance Confirmation (yes / no)
+
+the one sync run should sync both japan & bali with direction as provided (db2sheet / sheet2db).
+the google scripts should also just live in @rsvp.gs.
+tell me if something is wrong / not optimized in my instruction.

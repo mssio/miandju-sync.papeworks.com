@@ -1,0 +1,38 @@
+This script should accept 2 arguments: --config and --direction
+The purpose of this sheet is to synchronize the data between database and google sheet or vice versa.
+
+the config is file path inside the system that the content will be used as environment variables / configurations for the application. This config file use standard .env format of KEY=VALUE. The configuration file should have following keys:
+- GOOGLE_SHEETS_SECRET
+- GOOGLE_SHEETS_WEBHOOK_URL
+
+the second argument direction should have value options of:
+- db2sheet
+- sheet2db
+
+the google sheet column should will have columns like this: it should start writing at row 3. this is the column list of google sheet:
+
+A = Submitted At
+B = RSVP Token
+C = Guest Count
+D = Guest 1 Name
+E = Guest 2 Name
+F = Phone
+G = Hotel
+H = Other Hotel
+I = Unable to Attend
+J = Welcome Dinner
+K = Shuttle Welcome Dinner
+L = Panggih Manten
+M = Shuttle Panggih Manten
+N = Vow Exchange
+L = Shuttle Vow Exchange
+P = Dinner Reception
+Q = Shuttle Dinner Reception
+R = Bringing Kids
+S = Kids Ages
+T = Guest 1 Main Course
+U = Guest 2 Main Course
+V = Dietary Restrictions
+W = Transaction ID
+
+Right now I already have google scripts like this, please also update the script (maybe just for addition of transaction id). @rsvp.gs
