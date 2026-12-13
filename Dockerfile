@@ -2,14 +2,21 @@
 # Runtime config comes from a mounted .env file passed with --config; nothing
 # secret is baked into the image.
 
-# Stage 1: build a static binary
-FROM golang:1.26-alpine AS build
+# Stage 1: build a static binary.
+# The compiler runs on the build host's native platform ($BUILDPLATFORM) and
+# cross-compiles for the target (--platform, e.g. linux/amd64), so building
+# amd64 on an Apple Silicon Mac doesn't run Go under QEMU emulation.
+FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS build
+ARG TARGETOS TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+RUN --mount=type=cache,target=/go/pkg/mod \
+    go mod download
 COPY main.go ./
 COPY internal ./internal
-RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+RUN --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags="-s -w" -o /out/miandju-sync .
 
 # Stage 2: minimal runtime, non-root
