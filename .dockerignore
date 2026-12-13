@@ -1,0 +1,9 @@
+.git
+.github
+.claude
+docs
+docker
+bin
+*.env
+.env*
+miandju-sync

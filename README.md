@@ -149,20 +149,43 @@ column differs per tab (F on Bali, E on Japan) and is derived from the column li
 
 ## Docker
 
-Build and push (requires registry access):
-
-```bash
-./bin/build.sh <version>
-```
+The image is a one-shot CLI: no server, no listening port. It runs as the non-root
+user `10001:10001` with the binary as its entrypoint, so container arguments are the
+CLI flags. Nothing is baked in — the `.env` config is mounted at run time and must be
+readable by uid 10001 (e.g. `chmod 644`, or `chown 10001` with `600`).
 
 Run:
 
 ```bash
 docker run --rm \
-  -v /path/to/config.env:/config.env \
+  -v /path/to/config.env:/config.env:ro \
   registry.mss.io/miandju-papeworks-sync:<version> \
   --config /config.env --direction db2sheet
 ```
+
+### Build and push
+
+```bash
+docker/bin/build.sh
+```
+
+Interactive. It confirms the registry and repository (saved to the gitignored
+`docker/bin/.build.env`; defaults `registry.mss.io` / `miandju-papeworks-sync`) and
+the version, which defaults to the latest `vX.Y.Z` tag after `git fetch --tags`. It
+builds `linux/amd64` and pushes `<registry>/<repository>:<X.Y.Z>` (no `v`). It warns
+when HEAD isn't at the tag or the tree is dirty. Test it with
+`sh docker/bin/build_test.sh`.
+
+### Releases
+
+Label a PR before merging to `main`:
+
+| Label | On merge |
+|-------|----------|
+| `release:major` / `release:minor` / `release:patch` | `.github/workflows/auto-tag.yml` creates the next `vX.Y.Z` tag and a GitHub Release |
+| `release:skip`, or no label | no tag |
+
+Then run `docker/bin/build.sh` to build and push that version.
 
 ## Project layout
 
@@ -172,7 +195,8 @@ docker run --rm \
 ├── AGENTS.md            # sheet layouts, webhook contract, CLI reference
 ├── main.go
 ├── Dockerfile
-├── bin/build.sh
+├── docker/bin/          # build.sh (build + push), build_test.sh
+├── .github/workflows/   # auto-tag.yml (release labels → vX.Y.Z tags)
 ├── google-scripts/
 │   └── rsvp.gs          # Google Apps Script web app, both tabs
 └── internal/
