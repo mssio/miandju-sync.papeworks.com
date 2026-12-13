@@ -157,7 +157,14 @@ go run . --config /path/to/config.env --direction db2sheet   # run, both sites
 go build -o miandju-sync .                                   # build
 go test ./...                                                # test
 gofmt -l main.go internal/sync internal/sheets internal/db && go vet ./...  # lint
+docker/bin/build.sh                                          # build + push image (interactive)
+sh docker/bin/build_test.sh                                  # test build.sh
 ```
+
+Releases: label the PR `release:major|minor|patch` and merging to `main` creates the
+next `vX.Y.Z` tag (`.github/workflows/auto-tag.yml`); `release:skip` or no label
+creates none. The image is a CLI (no port), runs as uid 10001, and takes its config
+as a mounted `.env` — see [README.md's Docker section](./README.md#docker).
 
 `gofmt -l .` also reports `internal/config/config.go`; that file is knowingly left
 unformatted and out of scope, so the command above excludes it rather than produce a
